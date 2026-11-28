@@ -91,6 +91,32 @@ class EmbeddingsConfig(BaseModel):
     batch_size: int = 16
     max_text_chars: int = 2000
 
+class TriggerConfig(BaseModel):
+    model: str = "qwen3.5:4b"
+    endpoint: Literal["generate", "chat"] = "generate"
+    think: bool = False
+    temperature: float = 0.0
+    num_ctx: int = 4096
+    num_predict: int = 250
+    timeout_s: int = 120
+    keep_alive: str = "10m"
+    max_retries: int = 1
+    llm_mode: Literal["none", "candidates", "all"] = "candidates"
+    llm_min_heuristic: float = 0.15
+    context_chars: int = 300
+    segment_chars: int = 1200
+    alpha: float = 0.4
+    threshold: float = 0.5
+    max_triggers: int = 12
+    min_triggers: int = 0
+    visual_min_dist: float = 0.25
+    topic_min_dist: float = 0.35
+    disc_z_mid: float = 2.0
+    disc_z_scale: float = 0.75
+    weights: dict[str, float] = Field(default_factory=lambda: {
+        "claim": 0.6, "onscreen": 0.5, "visual_discontinuity": 0.6,
+        "topic_shift": 0.4, "watermark_change": 0.5})
+
 class RuntimeConfig(BaseModel):
     unload_ollama_before_gpu_stages: bool = True
     ollama_url: str = "http://localhost:11434"
@@ -107,6 +133,7 @@ class Config(BaseModel):
     keyframes: KeyframesConfig = Field(default_factory=KeyframesConfig)
     captions: CaptionsConfig = Field(default_factory=CaptionsConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
+    trigger: TriggerConfig = Field(default_factory=TriggerConfig)
     runtime: RuntimeConfig = Field(default_factory=RuntimeConfig)
 
 

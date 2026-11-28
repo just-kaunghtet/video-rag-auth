@@ -1,4 +1,4 @@
-"""Command line: `vidauth run ...` and `vidauth report ...`."""
+"""Command line: `vidauth run | report | status | check-model | triggers`."""
 from __future__ import annotations
 
 import argparse
@@ -28,6 +28,17 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("report", help="modality coverage report from the cache")
     c.add_argument("--config", default="configs/default.yaml")
 
+    st = sub.add_parser("status", help="per-video stage completion, sizes and recent errors")
+    st.add_argument("--config", default="configs/default.yaml")
+
+    m = sub.add_parser("check-model", help="test the caption model, JSON enforcement and speed on this Ollama")
+    m.add_argument("--config", default="configs/default.yaml")
+
+    tg = sub.add_parser("triggers", help="show the most suspicious segments of one video")
+    tg.add_argument("--config", default="configs/default.yaml")
+    tg.add_argument("--id", required=True, help="video id")
+    tg.add_argument("--top", type=int, default=15)
+
     args = p.parse_args(argv)
     setup_logging()
     cfg = load_config(args.config)
@@ -43,6 +54,30 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         summary = run_pipeline(videos, cfg, args.stages, force=args.force)
         print(json.dumps(summary, indent=1))
+        return 0
+
+    if args.cmd == "status":
+        from .status import build_status, format_status
+        print(format_status(build_status(Cache(cfg.paths.cache_root), cfg)))
+        return 0
+
+    if args.cmd == "check-model":
+        from .captions.check import check_model
+        from .captions.ollama_client import OllamaError
+        try:
+            print(json.dumps(check_model(cfg), indent=1, ensure_ascii=False))
+        except OllamaError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
+        return 0
+
+    if args.cmd == "triggers":
+        from .schemas import TriggerResult, VideoRecord
+        from .trigger.decide import format_triggers
+        cache = Cache(cfg.paths.cache_root)
+        res = cache.require(args.id, "trigger", TriggerResult)
+        rec = cache.require(args.id, "records", VideoRecord)
+        print(format_triggers(res, rec, args.top))
         return 0
 
     rep = write_report(Cache(cfg.paths.cache_root))

@@ -1,8 +1,15 @@
-"""Minimal Ollama HTTP client (stdlib only): health, model check, unload, JSON-schema chat."""
+"""Minimal Ollama HTTP client (stdlib only): health, model check, unload, JSON-schema generation.
+
+Qwen3.5 on Ollama has had a bug where `format` (JSON schema) is silently ignored on the
+chat endpoint when thinking is disabled. This client therefore (a) defaults callers to
+/api/generate, (b) parses leniently (code fences, text around the JSON), and (c) reports
+whether the reply was *strict* JSON so `check-model` can tell whether the schema is enforced.
+"""
 from __future__ import annotations
 
 import base64
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -22,8 +29,32 @@ class OllamaHTTPError(OllamaError):
 @dataclass
 class ChatResult:
     content: str
-    parsed: Optional[dict]
+    parsed: Optional[dict]   # lenient parse (fences / surrounding text tolerated)
+    strict: bool             # True if the raw reply was valid JSON as-is (schema enforced)
     raw: dict
+
+
+_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+def extract_json(text: str) -> tuple[Optional[dict], bool]:
+    """Return (object or None, strict). Tries the raw text, a fenced block, then the
+    outermost {...} span."""
+    text = text.strip()
+    candidates = [(text, True)]
+    m = _FENCE.search(text)
+    if m:
+        candidates.append((m.group(1).strip(), False))
+    if "{" in text and "}" in text:
+        candidates.append((text[text.index("{"): text.rindex("}") + 1], False))
+    for cand, strict in candidates:
+        try:
+            obj = json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            return obj, strict
+    return None, False
 
 
 class OllamaClient:
@@ -67,37 +98,45 @@ class OllamaClient:
         except OllamaError:
             pass
 
-    # ---- chat
-    def chat_json(self, model: str, prompt: str, images: list[bytes], schema: dict,
-                  options: dict[str, Any], keep_alive: str = "10m") -> ChatResult:
-        payload: dict[str, Any] = {
-            "model": model,
-            "messages": [{"role": "user", "content": prompt,
-                          "images": [base64.b64encode(b).decode("ascii") for b in images]}],
-            "stream": False,
-            "format": schema,
-            "options": options,
-            "keep_alive": keep_alive,
-        }
+    # ---- generation
+    def complete_json(self, endpoint: str, model: str, prompt: str, images: list[bytes], schema: dict,
+                      options: dict[str, Any], keep_alive: str = "10m", think: bool = False) -> ChatResult:
+        """One structured completion through /api/generate or /api/chat."""
+        b64 = [base64.b64encode(b).decode("ascii") for b in images]
+        if endpoint == "chat":
+            path = "/api/chat"
+            payload: dict[str, Any] = {"model": model,
+                                       "messages": [{"role": "user", "content": prompt, "images": b64}]}
+        elif endpoint == "generate":
+            path = "/api/generate"
+            payload = {"model": model, "prompt": prompt, "images": b64}
+        else:
+            raise ValueError(f"unknown endpoint {endpoint!r}")
+        payload.update({"stream": False, "format": schema, "options": options, "keep_alive": keep_alive})
         if self._think_supported:
-            payload["think"] = False  # no hidden reasoning tokens for captioning
+            payload["think"] = think
         try:
-            raw = self._request("POST", "/api/chat", payload)
+            raw = self._request("POST", path, payload)
         except OllamaHTTPError as e:
             if e.status == 400 and "think" in e.body.lower() and self._think_supported:
                 self._think_supported = False  # model/server does not know `think`; retry without it
                 payload.pop("think", None)
-                raw = self._request("POST", "/api/chat", payload)
+                raw = self._request("POST", path, payload)
             else:
                 raise
-        msg = raw.get("message", {}) or {}
-        content = (msg.get("content") or "").strip()
+
+        if endpoint == "chat":
+            msg = raw.get("message", {}) or {}
+            content, thinking = (msg.get("content") or "").strip(), msg.get("thinking")
+        else:
+            content, thinking = (raw.get("response") or "").strip(), raw.get("thinking")
         if not content:
-            hint = " (model produced only thinking tokens; use an -instruct tag or raise num_predict)" \
-                if msg.get("thinking") else ""
+            hint = " (the model produced only thinking tokens; keep captions.think false or raise num_predict)" \
+                if thinking else ""
             raise OllamaError("Empty response from model" + hint)
-        try:
-            parsed = json.loads(content)
-        except json.JSONDecodeError:
-            parsed = None
-        return ChatResult(content=content, parsed=parsed if isinstance(parsed, dict) else None, raw=raw)
+        parsed, strict = extract_json(content)
+        return ChatResult(content=content, parsed=parsed, strict=strict, raw=raw)
+
+    def chat_json(self, model: str, prompt: str, images: list[bytes], schema: dict,
+                  options: dict[str, Any], keep_alive: str = "10m", think: bool = False) -> ChatResult:
+        return self.complete_json("chat", model, prompt, images, schema, options, keep_alive, think)

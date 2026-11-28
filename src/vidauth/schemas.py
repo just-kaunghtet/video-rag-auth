@@ -289,3 +289,65 @@ class EmbeddingsResult(BaseModel):
     n_segments: int
     n_keyframes: int
     segment_ids: list[str]
+
+# ------------------------------------------------------------------- trigger
+CHECK_TYPES = ("claim", "context", "provenance", "identity")
+
+
+class LlmTriggerOut(BaseModel):
+    """Structured judgment returned by the local model for one segment."""
+    needs_evidence: bool = False
+    check_types: list[str] = Field(default_factory=list)   # subset of CHECK_TYPES
+    statements: list[str] = Field(default_factory=list)    # checkable statements, verbatim or paraphrased
+    confidence: float = 0.5                                # 0..1
+    rationale: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce(cls, data):
+        if not isinstance(data, dict):
+            return data
+        types = data.get("check_types") or []
+        types = [types] if isinstance(types, str) else types
+        statements = data.get("statements") or []
+        statements = [statements] if isinstance(statements, str) else statements
+        try:
+            conf = float(data.get("confidence", 0.5))
+        except (TypeError, ValueError):
+            conf = 0.5
+        needs = data.get("needs_evidence", False)
+        if isinstance(needs, str):
+            needs = needs.strip().lower() in ("true", "yes", "1")
+        return {
+            "needs_evidence": bool(needs),
+            "check_types": [str(t).lower() for t in types if str(t).lower() in CHECK_TYPES],
+            "statements": [str(s) for s in statements][:3],
+            "confidence": min(1.0, max(0.0, conf)),
+            "rationale": str(data.get("rationale") or "")[:300],
+        }
+
+
+class SegmentTrigger(BaseModel):
+    segment_id: str
+    idx: int
+    start: float
+    end: float
+    cues: dict[str, float]
+    heuristic_score: float
+    llm: Optional[LlmTriggerOut] = None
+    llm_error: Optional[str] = None
+    score: float
+    rank: int                       # 1 = most suspicious segment of the video
+    triggered: bool
+    check_types: list[str] = Field(default_factory=list)
+    statements: list[str] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)
+
+
+class TriggerResult(BaseModel):
+    video_id: str
+    segments: list[SegmentTrigger]
+
+    @property
+    def triggered_ids(self) -> list[str]:
+        return [s.segment_id for s in self.segments if s.triggered]

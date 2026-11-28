@@ -75,6 +75,35 @@ embeddings:
   batch_size: 16
   max_text_chars: 2000
 
+trigger:
+  model: qwen3.5:4b          # same resident model as captions; set qwen3.5:2b for a cheaper gate
+  endpoint: generate
+  think: false
+  temperature: 0.0
+  num_ctx: 4096
+  num_predict: 250
+  timeout_s: 120
+  keep_alive: 10m
+  max_retries: 1
+  llm_mode: candidates       # none | candidates (only segments with heuristic >= llm_min_heuristic) | all
+  llm_min_heuristic: 0.15
+  context_chars: 300         # neighbour-segment text shown to the model
+  segment_chars: 1200
+  alpha: 0.4                 # weight of the heuristic score in the final score (rest = LLM)
+  threshold: 0.5
+  max_triggers: 12           # per video
+  min_triggers: 0            # 0 allows videos with nothing triggered
+  visual_min_dist: 0.25      # cosine distance below which a visual jump is ignored
+  topic_min_dist: 0.35
+  disc_z_mid: 2.0            # robust z-score at which a discontinuity cue reaches 0.5
+  disc_z_scale: 0.75
+  weights:                   # noisy-OR weights per cue (0-1)
+    claim: 0.6
+    onscreen: 0.5
+    visual_discontinuity: 0.6
+    topic_shift: 0.4
+    watermark_change: 0.5
+    
 runtime:
   unload_ollama_before_gpu_stages: true
   ollama_url: http://localhost:11434

@@ -26,7 +26,10 @@ from .schemas import (AsrResult, CaptionResult, KeyframeResult, MediaResult, Ocr
                       SegmentResult, ShotResult, VideoMeta, VideoRecord)
 from .segmentation.segmenter import build_segments
 from .shots.detect import detect_shots
-
+from .embeddings.embed import embed_video, load_embeddings
+from .schemas import EmbeddingsResult, TriggerResult   # add to the existing schemas import
+from .trigger.decide import run_trigger
+from .trigger.llm import PROMPT_VERSION as TRIGGER_PROMPT_VERSION
 
 class Stage:
     name: str = ""
@@ -218,13 +221,37 @@ class EmbeddingsStage(Stage):
         return embed_video(record, text_model, image_model, cache.artifact(video_id, "embeddings.npz"),
                            cfg.embeddings.text_model, cfg.embeddings.image_model)
 
+class TriggerStage(Stage):
+    """Segment-level evidence trigger. Uses Ollama only when trigger.llm_mode != 'none'."""
+    name = "trigger"
+    deps = ("records", "embeddings")
+
+    def own_params(self, cfg):
+        return {**cfg.trigger.model_dump(), "prompt": TRIGGER_PROMPT_VERSION}
+
+    def setup(self, cfg):
+        if cfg.trigger.llm_mode == "none":
+            return SimpleNamespace(client=None, model=cfg.trigger.model)
+        client = OllamaClient(cfg.runtime.ollama_url, cfg.trigger.timeout_s)
+        client.health()
+        client.ensure_model(cfg.trigger.model)
+        return SimpleNamespace(client=client, model=cfg.trigger.model)
+
+    def teardown(self, ctx):
+        if ctx is not None and ctx.client is not None:
+            ctx.client.unload(ctx.model)
+
+    def run(self, ctx, video_id, path, cache, cfg):
+        record = cache.require(video_id, "records", VideoRecord)
+        emb_info = cache.require(video_id, "embeddings", EmbeddingsResult)
+        emb = load_embeddings(emb_info.file)
+        return run_trigger(record, emb, ctx.client, cfg.trigger)
 
 STAGES: dict[str, Stage] = {s.name: s for s in (
     ProbeStage(), MediaStage(), ShotsStage(), AsrStage(), OcrStage(), SegmentsStage(),
-    KeyframesStage(), CaptionsStage(), RecordsStage(), EmbeddingsStage())}
-# Order matters for VRAM: Whisper (GPU) -> CPU stages -> Ollama captions -> embeddings (GPU).
+    KeyframesStage(), CaptionsStage(), RecordsStage(), EmbeddingsStage(), TriggerStage())}
 STAGE_ORDER = ["probe", "media", "shots", "asr", "ocr", "segments", "keyframes",
-               "captions", "records", "embeddings"]
+               "captions", "records", "embeddings", "trigger"]
 
 
 def stage_hash(name: str, cfg: Config) -> str:
