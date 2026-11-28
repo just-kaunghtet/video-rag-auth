@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vidauth"
+version = "0.2.0"
+description = "Local, low-VRAM pipeline for video claim authentication: video I/O, shot detection, ASR, OCR"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.24",
+  "opencv-python-headless>=4.8",
+  "pydantic>=2.5",
+  "PyYAML>=6.0",
+  "scenedetect>=0.6.4",
+  "faster-whisper>=1.0.3",
+  "rapidocr>=3.0",
+  "onnxruntime>=1.17",
+  "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+embeddings = ["sentence-transformers>=3.0", "Pillow>=10"]
+
+[project.scripts]
+vidauth = "vidauth.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

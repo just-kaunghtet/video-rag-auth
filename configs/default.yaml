@@ -1,0 +1,81 @@
+# Defaults tuned for an RTX 4050 Laptop GPU (6 GB VRAM) and 16 GB RAM.
+# Stages run one at a time (stage-major) so only one GPU model is resident.
+
+paths:
+  video_dir: data/raw/videos
+  cache_root: data/cache
+
+media:
+  proxy_height: 360        # low-res proxy for shot detection and keyframes
+  proxy_crf: 28
+  proxy_fps: null          # null = keep source fps
+  audio_sample_rate: 16000 # Whisper expects 16 kHz mono
+  video_exts: [".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"]
+
+shots:
+  detector: content        # content | adaptive (adaptive copes better with fast motion)
+  threshold: 27.0          # ContentDetector threshold (lower = more cuts)
+  adaptive_threshold: 3.0
+  min_scene_len_s: 0.5
+
+asr:
+  model_size: small        # small ~1 GB VRAM, medium ~2 GB, int8_float16
+  device: cuda             # falls back to CPU int8 automatically if CUDA fails
+  compute_type: int8_float16
+  beam_size: 5
+  vad_filter: true
+  vad_min_silence_ms: 500
+  language: null           # null = auto-detect
+  no_speech_threshold: 0.6 # drop segment if no_speech_prob > this AND avg_logprob < logprob_threshold
+  logprob_threshold: -1.0
+  min_speech_s: 1.0        # less than this => flags.no_speech
+  low_conf_threshold: 0.6  # mean word probability below this => flags.low_conf
+  model_dir: null          # download_root for model files
+
+ocr:
+  backend: auto
+  sample_fps: 1.0
+  frame_height: 720        # frames are extracted at this height (subtitles need resolution)
+  min_score: 0.5
+  min_chars: 2
+  skip_diff: 2.0           # reuse previous OCR if frame barely changed (mean abs diff, 0-255)
+  text_sim: 0.85           # fuzzy match threshold for merging observations into tracks
+  max_gap_s: 2.0           # a track survives this long without being seen
+  box_tol: 0.15            # max normalized center distance to merge
+  min_obs: 1
+  watermark_persistence: 0.8
+  keep_frames: false
+
+segmentation:
+  min_len_s: 3.0
+  max_len_s: 15.0
+  snap_tol_s: 0.4
+  min_pause_s: 0.5
+  split_window_frac: 0.25
+
+keyframes:
+  candidate_fps: 2.0
+  max_per_segment: 3
+  dup_threshold: 4.0
+  height: 360
+  edge_margin_s: 0.2
+
+captions:
+  model: qwen3-vl:4b-instruct-q4_K_M   # must be pulled: ollama pull <model>
+  num_ctx: 4096
+  num_predict: 400
+  timeout_s: 180
+  keep_alive: 10m
+  max_retries: 1
+
+embeddings:
+  text_model: BAAI/bge-m3
+  image_model: clip-ViT-B-32
+  device: auto
+  batch_size: 16
+  max_text_chars: 2000
+
+runtime:
+  unload_ollama_before_gpu_stages: true
+  ollama_url: http://localhost:11434
+  ollama_models: ["qwen3-vl:4b", "qwen3-vl:2b"]
