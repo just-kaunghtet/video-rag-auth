@@ -29,6 +29,9 @@ def build_status(cache: Cache, cfg: Config) -> dict:
         row["n_captions"] = len(caps.items) if caps else None
         rows.append(row)
 
+        # _errors.jsonl is an append-only history; hide errors for (video, stage) pairs that are
+        # complete and up to date now, so only unresolved problems are listed.
+    resolved = {(r["video_id"], s) for r in rows for s in STAGE_ORDER if r[s] == "ok"}
     errors: dict[str, dict] = {}
     err_file = cache.root / "_errors.jsonl"
     if err_file.exists():
@@ -38,9 +41,12 @@ def build_status(cache: Cache, cfg: Config) -> dict:
                 rec = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if (rec["video_id"], rec["stage"]) in resolved:
+                continue
             counts[rec["stage"]] += 1
             last[rec["stage"]] = f'{rec["video_id"]}: {rec["error"][:200]}'
         errors = {s: {"count": counts[s], "last": last[s]} for s in counts}
+
     done = {s: sum(r[s] == "ok" for r in rows) for s in STAGE_ORDER}
     return {"n_videos": len(rows), "stages_done": done, "videos": rows, "errors": errors}
 
