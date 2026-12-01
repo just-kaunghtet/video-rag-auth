@@ -1,185 +1,191 @@
-# Progress report: retrieval-augmented authentication of videos on local hardware
+# Progress report
 
-**Student:** [your name]  **Supervisor:** [professor]  **Date:** [date]
-**Project repository:** `vidauth`
+**Project:** `vidauth` — local, retrieval-augmented video claim authentication  
+**Repository:** `just-kaunghtet/video-rag-auth`  
+**Report date:** 1 December 2026
 
-## 1. Summary
+## 1. Executive summary
 
-The project builds a pipeline that decides which parts of a video need external evidence, retrieves
-and classifies that evidence, and then either gives a calibrated judgment with an explanation or
-**abstains**. Everything runs locally on a laptop GPU with 6 GB of memory.
+The project now implements Steps 1–4 of a planned sixteen-step pipeline:
 
-**Where we are:** the first two of sixteen planned steps (video processing and temporal segmentation)
-are complete and have been run on 18 benchmark videos. Draft code exists for the next two steps
-(per-segment records and the evidence trigger). The evidence retrieval, judgment, calibration and
-evaluation stages are not built yet. **No accuracy results exist yet.** The numbers in this report
-describe the data and the pipeline's behaviour, not detection performance.
+1. Video I/O and caching.
+2. Shots, ASR, OCR and temporal segmentation.
+3. Keyframes, captions, typed records and embeddings.
+4. Segment-level evidence triggering.
 
-## 2. Motivation and research question
+All 18 locally cached benchmark videos have records through the trigger stage. The remaining work
+is claim generation, retrieval, evidence classification, adjudication, calibration, abstention,
+explanation and evaluation.
 
-Some video misinformation cannot be detected from the video alone: authentic footage can be cut, reordered,
-spliced from several sources, or modified with generated content. The benchmark used here (EVID-Bench,
-arXiv 2606.04098) reports that its best evaluated system reached 61.43% point-level and 43.24%
-video-level accuracy, with AI-generated manipulations close to zero at video level.
+No accuracy or baseline results exist yet. The measurements in this report are cache coverage and
+pipeline behavior only.
 
-**Research question:** does *segment-level* evidence retrieval with *provenance-aware adjudication,
-calibration and abstention* give more reliable and better-explained judgments than a video-only model,
-whole-video retrieval, or iterative external search, when run on modest local hardware?
+## 2. Repository state
 
-## 3. Approach
+| Component | State |
+|---|---|
+| Video discovery/probe/media | Complete |
+| Shot detection | Complete |
+| ASR | Complete |
+| OCR | Complete |
+| Hybrid segmentation | Complete |
+| Keyframes | Implemented |
+| Frame captions | Implemented |
+| Segment records | Implemented |
+| Embeddings | Implemented |
+| Evidence trigger | Implemented, not evaluated |
+| Claims/retrieval/adjudication | Planned |
+| Calibration/abstention | Planned |
+| Metrics/baselines/ablations | Planned |
 
-```mermaid
-flowchart TD
-    A[Input video] --> B[Probe + proxy + audio]
-    B --> C[Shots + speech + on-screen text]
-    C --> D[Temporal segments]
-    D --> E[Keyframes, captions, per-segment records]
-    E --> F{Needs external evidence?}
-    F -- no --> M[Non-triggered segment]
-    F -- yes --> G[Verifiable claim]
-    G --> H[Text + visual retrieval]
-    H --> I[Support / refute / irrelevant]
-    I --> J[Provenance-aware adjudication]
-    J --> K{Sufficient evidence?}
-    K -- yes --> N[Calibrated judgment]
-    K -- no --> O[Abstain]
-    M --> P[Explanation with evidence]
-    N --> P
-    O --> P
-```
+The package exposes `vidauth run`, `status`, `report`, `check-model` and `triggers` commands.
 
-Design principles: observation is separated from inference, retrieval rank is never treated as evidence of
-truth, a video-level verdict is only issued after retrieval and calibration, and abstention is a first-class
-outcome. Every intermediate result is cached with the parameters that produced it.
+## 3. Cache measurements
 
-## 4. Progress to date
-
-| Step | Component | Status |
-|---|---|---|
-| 1 | Video discovery, probing, normalisation, parameter-hashed cache | **Complete** |
-| 2 | Shot detection, speech recognition, on-screen text recognition, hybrid segmentation | **Complete** |
-| 3 | Keyframes, observation-only captions, per-segment records, embeddings | Draft code, partially run |
-| 4 | Segment-level evidence trigger | Draft code, run on 2 videos, not evaluated |
-| 5-12 | Claims, retrieval, evidence classification, adjudication, sufficiency, calibration, explanation, integration | Planned |
-| 13-16 | Baselines, metrics, ablations, error analysis | Planned |
-
-Engineering outcomes so far:
-- A reproducible, resumable pipeline: results are cached per video and invalidated automatically when a
-  parameter changes.
-- An automated test suite (more than 90 tests) using synthetic videos and stand-in models. It checks the
-  data flow, not model quality.
-- A local model stack on 6 GB: faster-whisper (speech), RapidOCR (on-screen text), PySceneDetect (shots),
-  and `qwen3.5:4b` through Ollama (captions and reasoning). The model was chosen after comparing
-  published benchmark summaries; it has not yet been compared with alternatives on this task.
-
-## 5. Preliminary measurements
-
-These are properties of the first 18 benchmark videos and of the pipeline's behaviour. They are **not**
-detection results. [Update these figures after the current OCR and segmentation runs finish.]
+The local cache contains 18 videos:
 
 | Measurement | Value |
 |---|---|
-| Videos processed | 18 (all with an audio track) |
-| Duration | 2.2-17.0 min each; median 6.1 min; total 133 min |
-| Shots detected | 1,372 in total (mean 76 per video; range 17-415) |
-| Segments with default settings (3-15 s) | 1,222 in total (mean 68 per video; mean length 6.5 s) |
-| Speech recognition | Completed for 18/18; no speech detected in 3; low confidence in 1 |
-| On-screen text recognition | Completed for 5/18 at the time of the report; all 5 contain subtitles; the rest are being run |
-| Captions | 757 generated for 265 segments (2.9 per segment); 4 failed schema validation (0.5%) |
-| Evidence trigger | Executed on 2 videos; qualitative inspection pending |
+| Videos | 18 |
+| Total duration | 132.6 minutes |
+| Duration range | 2.20–17.03 minutes |
+| Median duration | 6.08 minutes |
+| Videos with audio | 18/18 |
+| Shots detected | 1,372 |
+| Median shots per video | 51 |
+| Segments | 1,222 |
+| Mean segments per video | 67.9 |
+| ASR completed | 18/18 |
+| OCR completed | 18/18 |
+| Keyframes, records and embeddings completed | 18/18 |
+| Trigger completed | 18/18 |
+| Caption items | 3,477 |
+| Caption failures | 56 (1.6%) |
+| ASR no-speech flags | 3 videos |
+| ASR low-confidence flags | 1 video |
 
-### What these measurements taught us
-1. **The videos are much longer than "short-form".** With default settings the pipeline produces about
-   68 segments per video, far more than the 3-5 ground-truth forgery points per video. Segment length
-   must be increased, and captioning must be restricted to suspicious segments, otherwise cost grows
-   to tens of thousands of model calls for the full benchmark.
-2. **Speech is usually present and recognised;** on-screen subtitles appear in every video checked so far,
-   so both modalities are worth keeping.
-3. **Structured model output is reliable in practice (0.5% failures)** after working around an Ollama
-   issue in which the requested JSON schema can be ignored for this model family.
-4. **Two videos have unusually high shot counts** (up to 24-34 per minute); these need manual inspection
-   to decide whether the cut threshold needs adjusting.
+These totals were calculated from the cache in this checkout. The cache may be stale if code,
+configuration or upstream records have changed since it was generated.
 
-### What cannot be claimed yet
-No point-level or video-level accuracy, no retrieval quality, no calibration or abstention results, and
-no comparison with the baselines. Results from a 4B local model will not be comparable with the
-frontier-model numbers in the benchmark paper, and will be reported separately.
+## 4. Trigger measurements
 
-## 6. Challenges and risks
+The trigger summary for the 18 cached results reports:
 
-| Risk | Plan |
-|---|---|
-| Dataset has only manipulated videos | Use the referenced source videos as authentic negatives |
-| No time-span annotations | Annotate manipulated spans on a subset for localisation metrics |
-| Only 222 videos (about 4 per type and topic) | Report per-type results with caution; consider additional data |
-| Structural forgeries contain no checkable claim | Trigger uses cross-segment discontinuity and source-change cues, not claims alone |
-| AI-generated manipulations are hard for all systems | Report separately; do not over-claim |
-| Small local model limits reasoning quality | Cascade of models; optional hybrid evaluation with a hosted model (see scaling document) |
-| Source videos may disappear and web search drifts | Archive retrieved evidence within license terms; log collection dates |
-| LLM-based evaluation can be biased | Validate the judge against human labels on a sample |
+- 155 triggered segments (12.7% of 1,222);
+- median of 9 triggered segments per video;
+- 417 segments judged by Ollama;
+- 0 recorded LLM errors;
+- 119 triggered segments carrying a claim cue;
+- 93 carrying a context cue;
+- 117 carrying a provenance cue;
+- 14 carrying an identity cue.
 
-## 7. Further work (indicative plan; adjust to the thesis timeline)
+The cue activity table reports 18.1% claim and 8.4% on-screen cues at or above 0.5, while visual
+discontinuity is above 0.5 for 8.6% of segments and topic shift for 3.6%.
 
-| Phase | Weeks | Work | Deliverable |
-|---|---|---|---|
-| 1 | 1-2 | Finish OCR on all videos; choose segment length from a sweep; reduce captioning cost; caption only suspicious segments; EVID-Bench loader, stratified dev/test split | Cached records for the working subset; data loader and split files |
-| 2 | 2-3 | Annotate manipulated spans on a subset; authentic negatives from source videos | Annotated development set |
-| 3 | 3-5 | Evidence trigger evaluation; claim generation; text and visual retrieval with caching | Retrieval working end to end on a few videos |
-| 4 | 5-7 | Evidence relation classification; provenance-aware adjudication; sufficiency and conflict assessment | Judgments with cited evidence |
-| 5 | 7-9 | Calibration and abstention on the dev split; explanation generation | Calibrated system with risk-coverage curve |
-| 6 | 9-11 | Baselines on the same backbone; full evaluation; ablations; error analysis | Results tables |
-| 7 | 11-12 | Write-up | Thesis chapter / paper draft |
+These measurements show trigger behavior, not precision or recall. No ground-truth trigger labels
+have been used for a final result. The repository includes a blinded review-sheet workflow to create
+that development set.
 
-## 8. Evaluation plan
+## 5. Engineering progress
 
-- **Systems compared (same backbone and budget):** video-only model; whole-video retrieval; iterative
-  external search; proposed segment-level approach.
-- **Metrics:** classification (accuracy, macro-F1, false-positive rate on authentic negatives); retrieval
-  (recall@k, nDCG); temporal localisation (IoU/F1 against annotated spans); calibration (ECE, Brier score,
-  selective accuracy, risk-coverage); efficiency (latency, calls and cost per video).
-- **Benchmark metrics:** point-level and video-level accuracy with an LLM judge validated against human
-  labels on a sample.
-- **Ablations:** remove the trigger gate, use whole-video instead of segment-level retrieval, remove
-  provenance weighting, remove abstention.
-- **Hypotheses to test:** (1) segment-level retrieval improves point-level accuracy over whole-video
-  retrieval; (2) abstention improves selective accuracy; (3) provenance-aware weighting reduces errors
-  from duplicated or circular sources.
-- **Protocol:** thresholds and prompts are tuned on the development split only; the test split stays
-  frozen until the final run.
+- Parameter-hash cache invalidation and atomic JSON writes.
+- Stage-major scheduling for predictable GPU memory.
+- Per-video failure isolation and a repeated-failure guard.
+- Typed Pydantic records across stage boundaries.
+- Synthetic and stand-in tests for core logic.
+- Synthetic Ollama server tests for JSON and endpoint behavior.
+- Segmentation sweep and trigger review/evaluation scripts.
+- Status and coverage reports for long batch runs.
 
-## 9. Future expansion
+## 6. Testing status
 
-- **Larger models and hardware:** a 24 GB GPU or hosted models would allow the benchmark's own frame
-  budget and stronger reasoning, enabling like-for-like comparison with published results (see the scaling document).
-- **Hybrid deployment:** local models for high-volume stages, a hosted model only for hard adjudication
-  and judging.
-- **More data and languages:** additional benchmarks, platforms and languages; multilingual OCR and ASR checks.
-- **Learning components:** fine-tune small classifiers for the trigger and evidence-relation steps using
-  labels from a strong model (distillation).
-- **Human-in-the-loop tool:** show triggered segments, retrieved evidence and the explanation for review.
-- **Broader manipulation types:** audio manipulation and cross-modal inconsistencies.
+The test suite was run with `PYTHONPATH=src`. It reached 51 passing tests and 1 skipped test.
+One trigger test currently fails:
 
-## 10. Questions for discussion
+```text
+test_onscreen_cue_prefers_place_date_and_numbers
+```
 
-1. **Scope:** the benchmark videos are 2-17 minutes long, not short clips. Should the thesis restrict itself
-   to videos below a length limit, or treat them as general videos?
-2. **Annotation:** is there capacity for me (or others) to annotate manipulated time spans on a subset,
-   and how many videos are enough?
-3. **Compute:** is access to a larger GPU or an API budget possible for the evaluation and judging stages?
-4. **Comparability:** is a local-only evaluation sufficient, or should a hosted-model comparison be included?
-5. **Priorities:** should evaluation focus on the editing manipulations, where retrieval helps most, or
-   include the AI-generated types, where all systems struggle?
+The implementation returns 0.5 for `London, United Kingdom`, while the test expects 0.9. This is a
+current cue-behavior mismatch and is not a report of model accuracy.
 
-## 11. Reproducibility and responsible use
+## 7. Main findings
 
-- Parameters, model tags and software versions are recorded; decoding uses temperature 0; the test split
-  is held out. A cache replay fixes the retrieved evidence but not model outputs unless the model and
-  prompts are also fixed.
-- Experiments will be described as an adapted implementation, not an exact reproduction of the benchmark's pipeline.
-- The dataset is released for non-commercial research (CC BY-NC-SA 4.0). Automated verdicts on real
-  content can be wrong and must not be used for moderation or accusations without human review.
+1. **The benchmark videos are not short clips.** Their median duration is about six minutes. A 3–15
+   second segment grid produces 68 segments per video on average.
+2. **All cached videos contain OCR output.** Both ASR and OCR are available as standard pipeline inputs.
+3. **The benchmark is expensive to process.** The cache contains 3,477 frame-caption items. Caption
+   only suspicious segments or use a coarser segmentation grid for future full-benchmark runs.
+4. **LLM trigger calls are capped.** The default configuration judged 417 segments but remains bounded
+   by heuristic candidates and `llm_max_per_video`.
+5. **The trigger is a ranking gate, not a verdict.** It records evidence cues and trigger decisions but
+   does not compare sources or adjudicate a claim.
 
-## 12. References
+## 8. Dataset limitations
 
-- EVID-Bench: *When Seeing Is Not Believing: A Benchmark for Search-Grounded Video Misinformation Detection*,
-  arXiv:2606.04098 (2 June 2026).
+- EVID-Bench contains manipulated videos but not a matched set of authentic negatives.
+- There are no validated time-span annotations.
+- There are no segment-level evidence-trigger labels.
+- The 222-video benchmark is small for fine-grained claims and per-type/per-topic comparisons.
+- Source videos are distributed separately and may disappear or require rights checks.
+- Reported benchmark point/video metrics include LLM judging; an independent local implementation
+  would require a frozen protocol and human validation.
+
+## 9. Remaining work
+
+### Phase A: Evaluation design
+
+1. Create a held-out development/test split.
+2. Annotate manipulated spans on a development subset.
+3. Build an authentic-negative set from approved source videos.
+4. Label a trigger review set and tune only on development data.
+
+### Phase B: Retrieval and evidence
+
+1. Define atomic claim and evidence schemas.
+2. Implement text retrieval with source metadata and cache.
+3. Implement visual/source-video retrieval.
+4. Classify evidence as support, refute or irrelevant.
+5. Implement provenance, independence and duplicate-source handling.
+
+### Phase C: Adjudication
+
+1. Combine evidence and provenance.
+2. Measure sufficiency and cross-evidence conflict.
+3. Calibrate and select abstention thresholds on development data.
+4. Generate explanations with segment and source citations.
+
+### Phase D: Evaluation
+
+1. Run video-only and whole-video retrieval baselines.
+2. Run segment-level retrieval on the same backbone and budget.
+3. Report classification, retrieval, localization, calibration and efficiency.
+4. Run trigger, segment-length, provenance and abstention ablations.
+5. Perform human error analysis and document failure modes.
+
+## 10. Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| No authentic negatives | High false-positive pressure cannot be measured | Obtain/assemble approved source negatives |
+| No segment labels | Trigger quality remains unmeasured | Human-label a stratified subset |
+| 4B local model quality | JSON and reasoning may be unreliable | Keep model checks, record errors and compare baselines |
+| Small dataset | Per-type claims are unstable | Report uncertainty and combine categories cautiously |
+| Retrieval drift | Evidence set changes over time | Archive permitted results and record collection date |
+| Source disappearance | Replication becomes harder | Cache metadata and evidence within license terms |
+| LLM judge bias | Point-level metrics may be noisy | Human validation and frozen prompts |
+
+## 11. Reproducibility
+
+- Cache parameter hashes and upstream hashes are preserved per record.
+- Software, model IDs and decoding settings should be recorded with every run.
+- Prompts and thresholds must be frozen per development/test protocol.
+- Cache replay does not eliminate LLM or web-result variability.
+- Results must be identified as an adapted local implementation, not an exact reproduction.
+
+## 12. Responsible use
+
+No final verdict, calibration or abstention behavior exists yet. Trigger output must not be presented
+as authentication. Retrieved evidence or a future verdict may be wrong and must receive human review
+before real-world use.

@@ -103,7 +103,15 @@ trigger:
     visual_discontinuity: 0.6
     topic_shift: 0.4
     watermark_change: 0.5
-    
+    relative_cues: true        # judge claim/onscreen cues relative to the video's own style
+  rel_z_mid: 1.0
+  rel_z_scale: 0.75
+  rel_min_raw: 0.25
+  max_trigger_fraction: 0.15 # per-video cap = min(max_triggers, 15% of segments)
+  llm_max_per_video: 25      # most segments sent to the model per video (0 = no limit)
+  provenance_slots: 3        # reserved triggers for structural (splice/source-change) evidence
+  provenance_min_score: 0.3
+
 runtime:
   unload_ollama_before_gpu_stages: true
   ollama_url: http://localhost:11434

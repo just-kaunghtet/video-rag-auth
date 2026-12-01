@@ -22,9 +22,8 @@ _SENTENCE = re.compile(r"[.!?。！？]\s*")
 
 _CLAIM_WORDS = {
     "said", "says", "announced", "reported", "according", "confirmed", "denied", "killed", "died",
-    "arrested", "won", "lost", "record", "first", "never", "always", "breaking", "official",
-    "officials", "police", "government", "president", "minister", "court", "ruled", "proved",
-    "caused", "because", "shows", "revealed", "leaked", "attack", "attacked", "fired", "crashed",
+    "arrested", "won", "lost", "breaking", "police", "government", "president", "minister", "court",
+    "ruled", "revealed", "leaked", "attack", "attacked", "fired", "crashed",
 }
 _CLAIM_CJK = ("据", "报道", "宣布", "证实", "否认", "死亡", "逮捕", "获胜", "纪录", "官方", "警方",
               "政府", "总统", "法院", "爆料", "事故", "袭击")
@@ -33,6 +32,10 @@ _LOCATION = re.compile(r"\b[A-Z][a-zA-Z.\- ]{2,},\s*[A-Z][a-zA-Z.\- ]{2,}\b")
 _DATE = re.compile(r"\b(?:\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}|\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}|"
                    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2})\b", re.IGNORECASE)
 
+def _looks_like_context(text: str) -> bool:
+    """A date, or a short 'Place, Place' label. Long text with a comma is not a location."""
+    t = text.strip()
+    return bool(_DATE.search(t)) or bool(_LOCATION.search(t) and len(t) <= 40 and len(t.split()) <= 4)
 
 def count_proper_nouns(text: str) -> int:
     """Capitalised Latin words that are not the first word of a sentence."""
@@ -42,32 +45,41 @@ def count_proper_nouns(text: str) -> int:
         n += sum(1 for w in words[1:] if len(w) >= 3 and w[0].isupper() and w[1:].islower())
     return n
 
-
 def claim_cue(text: str) -> float:
-    """How 'checkable' the text sounds: dates, numbers, money, named entities, event words."""
+    """How 'checkable' the text sounds: dates, numbers, money, named entities, event words.
+    Evidence in text longer than 160 characters is scaled down, so long speech does not score
+    high just for being long."""
     if not text or len(text.strip()) < 8:
         return 0.0
     lower = text.lower()
     years = len(_YEAR.findall(text))
     money = len(_MONEY.findall(text))
     numbers = max(0, min(4, len(_NUMBER.findall(text)) - years - money))
-    proper = min(6, count_proper_nouns(text))
+    proper = min(8, count_proper_nouns(text))
     words = min(3, sum(1 for w in re.findall(r"[a-z]+", lower) if w in _CLAIM_WORDS))
     cjk = min(3, sum(1 for w in _CLAIM_CJK if w in text))
-    raw = 1.0 * years + 1.0 * money + 0.7 * numbers + 0.5 * proper + 1.0 * words + 1.0 * cjk
+    raw = 1.0 * years + 1.0 * money + 0.5 * numbers + 0.25 * proper + 1.0 * words + 1.0 * cjk
+    raw *= 160.0 / max(160.0, float(len(text)))
     return float(1.0 - math.exp(-raw / 3.0))
 
 
 def onscreen_cue(overlay_texts: list[str]) -> float:
-    """Titles, scoreboards, place/date captions: informative on-screen text that is not a subtitle."""
+    """Informative on-screen text that is not a subtitle: dates score high, short place-like
+    labels medium, plain numbers and other text low."""
     best = 0.0
     for t in overlay_texts:
-        if _LOCATION.search(t) or _DATE.search(t) or _NUMBER.search(t):
+        t = t.strip()
+        if len(t) < 3:
+            continue
+        if _DATE.search(t):
             best = max(best, 0.9)
-        elif len(t.strip()) >= 3:
-            best = max(best, 0.4)
+        elif _looks_like_context(t):
+            best = max(best, 0.5)
+        elif _NUMBER.search(t):
+            best = max(best, 0.3)
+        else:
+            best = max(best, 0.15)
     return best
-
 
 # ------------------------------------------------------ discontinuity (splice)
 def robust_z(values: np.ndarray, floor: float = 0.03) -> np.ndarray:
@@ -93,6 +105,21 @@ def squash(z: np.ndarray, mid: float, scale: float) -> np.ndarray:
         out = 1.0 / (1.0 + np.exp(-(z - mid) / scale))
     return np.nan_to_num(out, nan=0.0)
 
+PROVENANCE_CUES = ("visual_discontinuity", "topic_shift", "watermark_change")
+
+def provenance_strength(cues: dict[str, float]) -> float:
+    """Strongest structural (source-change) evidence for a segment."""
+    return max(cues.get(c, 0.0) for c in PROVENANCE_CUES)
+
+
+def relative_cue(raw: np.ndarray, cfg: TriggerConfig) -> np.ndarray:
+    """Judge a cue against the video's own typical level (median/MAD), like the discontinuity cues.
+    Segments below `rel_min_raw` stay at 0. Videos with fewer than 5 segments keep the raw value."""
+    z = robust_z(raw, floor=0.1)
+    if np.isnan(z).all():
+        return raw
+    out = squash(z, cfg.rel_z_mid, cfg.rel_z_scale)
+    return np.where(raw >= cfg.rel_min_raw, out, 0.0)
 
 def _unit(v: np.ndarray) -> np.ndarray:
     return v / (np.linalg.norm(v, axis=-1, keepdims=True) + 1e-9)
@@ -160,14 +187,19 @@ def compute_cues(record: VideoRecord, emb: dict[str, np.ndarray], cfg: TriggerCo
     vis = np.where(np.nan_to_num(vis_d, nan=0.0) >= cfg.visual_min_dist, vis, 0.0)
     txt = np.where(np.nan_to_num(txt_d, nan=0.0) >= cfg.topic_min_dist, txt, 0.0)
     wm = watermark_change(record)
+    claim_raw = np.array([claim_cue(" ".join([s.asr_text] + [o.text for o in s.ocr])) for s in record.segments])
+    onscreen_raw = np.array([onscreen_cue([o.text for o in s.ocr if o.tag == "overlay"])
+                             for s in record.segments])
+    if cfg.relative_cues:
+        claim_v, onscreen_v = relative_cue(claim_raw, cfg), relative_cue(onscreen_raw, cfg)
+    else:
+        claim_v, onscreen_v = claim_raw, onscreen_raw
 
     cues = []
-    for i, seg in enumerate(record.segments):
-        spoken_and_read = " ".join([seg.asr_text] + [o.text for o in seg.ocr])
-        overlays = [o.text for o in seg.ocr if o.tag == "overlay"]
+    for i in range(n):
         cues.append({
-            "claim": round(claim_cue(spoken_and_read), 3),
-            "onscreen": round(onscreen_cue(overlays), 3),
+            "claim": round(float(claim_v[i]), 3),
+            "onscreen": round(float(onscreen_v[i]), 3),
             "visual_discontinuity": round(float(vis[i]), 3),
             "topic_shift": round(float(txt[i]), 3),
             "watermark_change": round(float(wm[i]), 3),
@@ -187,9 +219,8 @@ def check_types_from_cues(cues: dict[str, float], overlay_texts: list[str]) -> l
     types = []
     if cues.get("claim", 0) >= 0.5 or cues.get("onscreen", 0) >= 0.5:
         types.append("claim")
-    if any(_LOCATION.search(t) or _DATE.search(t) for t in overlay_texts):
+    if any(_looks_like_context(t) for t in overlay_texts):
         types.append("context")
-    if max(cues.get("visual_discontinuity", 0), cues.get("watermark_change", 0),
-           cues.get("topic_shift", 0)) >= 0.5:
+    if provenance_strength(cues) >= 0.5:
         types.append("provenance")
     return types

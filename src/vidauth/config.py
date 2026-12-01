@@ -116,6 +116,14 @@ class TriggerConfig(BaseModel):
     weights: dict[str, float] = Field(default_factory=lambda: {
         "claim": 0.6, "onscreen": 0.5, "visual_discontinuity": 0.6,
         "topic_shift": 0.4, "watermark_change": 0.5})
+    relative_cues: bool = True
+    rel_z_mid: float = 1.0
+    rel_z_scale: float = 0.75
+    rel_min_raw: float = 0.25
+    max_trigger_fraction: float = 0.15
+    llm_max_per_video: int = 25
+    provenance_slots: int = 3
+    provenance_min_score: float = 0.3
 
 class RuntimeConfig(BaseModel):
     unload_ollama_before_gpu_stages: bool = True
