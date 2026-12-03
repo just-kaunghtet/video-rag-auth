@@ -10,7 +10,7 @@ The project targets a single laptop GPU such as an RTX 4050 (6 GB VRAM) with 16 
 FFmpeg, faster-whisper, PySceneDetect and RapidOCR locally, and Ollama for optional caption and
 trigger language-model calls.
 
-![System Architecture](fig1_pipeline.png)
+![System Architecture](Picture1.png)
 
 ## Current status
 
