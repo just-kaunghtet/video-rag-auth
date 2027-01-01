@@ -4,7 +4,7 @@ import pytest
 from conftest import needs_ffmpeg
 from fake_ollama import FakeOllama
 from test_records_embeddings import FakeImage, FakeText
-from vidauth.cache import Cache
+from vidauth.cache import Cache, source_fingerprint
 from vidauth.config import Config
 from vidauth.embeddings import backends
 from vidauth.records.load import load_segment_embeddings, load_video_record
@@ -28,7 +28,7 @@ def test_full_step3_pipeline(synthetic_video, tmp_path, monkeypatch):
         cache.put("synthetic", "asr", AsrResult(
             video_id="synthetic", model="fake", language="en", flags=AsrFlags(),
             segments=[AsrSegment(idx=0, start=0.5, end=1.6, text="breaking news", words=words)]),
-            stage_hash("asr", cfg))
+            stage_hash("asr", cfg, source_fingerprint(synthetic_video)))
 
         summary = run_pipeline(videos, cfg, ["segments", "keyframes", "captions", "records", "embeddings"])
         assert all(v["failed"] == 0 for v in summary.values()), summary

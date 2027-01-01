@@ -131,6 +131,36 @@ class RuntimeConfig(BaseModel):
     ollama_models: list[str] = Field(default_factory=lambda: ["qwen3-vl:4b", "qwen3-vl:2b"])
 
 
+class ClaimsConfig(BaseModel):
+    min_chars: int = 8
+    min_ocr_chars: int = 3
+
+
+class RetrievalConfig(BaseModel):
+    corpus_path: str = "data/evidence/documents.jsonl"
+    top_k: int = 5
+    max_query_chars: int = 1000
+
+
+class RelationConfig(BaseModel):
+    mode: Literal["none", "ollama"] = "none"
+    model: str = "qwen3.5:4b"
+    endpoint: Literal["generate", "chat"] = "generate"
+    temperature: float = 0.0
+    num_ctx: int = 4096
+    num_predict: int = 250
+    timeout_s: int = 120
+    keep_alive: str = "10m"
+    max_retries: int = 1
+    max_per_video: int = 30
+
+
+class AdjudicationConfig(BaseModel):
+    relation_confidence: float = 0.65
+    min_support_groups: int = 2
+    min_refute_groups: int = 2
+
+
 class Config(BaseModel):
     paths: PathsConfig = Field(default_factory=PathsConfig)
     media: MediaConfig = Field(default_factory=MediaConfig)
@@ -142,6 +172,10 @@ class Config(BaseModel):
     captions: CaptionsConfig = Field(default_factory=CaptionsConfig)
     embeddings: EmbeddingsConfig = Field(default_factory=EmbeddingsConfig)
     trigger: TriggerConfig = Field(default_factory=TriggerConfig)
+    claims: ClaimsConfig = Field(default_factory=ClaimsConfig)
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    relation: RelationConfig = Field(default_factory=RelationConfig)
+    adjudication: AdjudicationConfig = Field(default_factory=AdjudicationConfig)
     runtime: RuntimeConfig = Field(default_factory=RuntimeConfig)
 
 

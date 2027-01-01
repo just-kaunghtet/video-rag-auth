@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
-
 from pydantic import BaseModel, Field, model_validator
 # ----------------------------------------------------------------- video I/O
 class VideoMeta(BaseModel):
@@ -351,3 +349,196 @@ class TriggerResult(BaseModel):
     @property
     def triggered_ids(self) -> list[str]:
         return [s.segment_id for s in self.segments if s.triggered]
+
+
+class ClaimSource(BaseModel):
+    source_id: str
+    modality: Literal["speech", "on_screen_text"]
+    start: float
+    end: float
+    text: str
+
+
+class Claim(BaseModel):
+    claim_id: str
+    segment_id: str
+    start: float
+    end: float
+    text: str
+    check_type: str = "claim"
+    sources: list[ClaimSource] = Field(min_length=1)
+    extraction_method: Literal["heuristic"] = "heuristic"
+    trigger_score: float = 0.5
+    atomicity_verified: bool = False
+    self_contained: Optional[bool] = None
+    review_flags: list[str] = Field(default_factory=list)
+    review_status: Literal["unreviewed", "reviewed"] = "unreviewed"
+
+
+class ClaimResult(BaseModel):
+    video_id: str
+    claims: list[Claim] = Field(default_factory=list)
+
+    @property
+    def claim_ids(self) -> list[str]:
+        return [claim.claim_id for claim in self.claims]
+
+
+class EvidenceDocument(BaseModel):
+    doc_id: str
+    text: str
+    title: str = ""
+    url: str = ""
+    publisher: str = ""
+    published_at: Optional[str] = None
+    collected_at: Optional[str] = None
+    source_type: str = ""
+    language: Optional[str] = None
+    license_note: str = ""
+    source_group_id: Optional[str] = None
+
+
+class RetrievedEvidence(BaseModel):
+    doc_id: str
+    rank: int
+    score: float
+    title: str = ""
+    url: str = ""
+    publisher: str = ""
+    published_at: Optional[str] = None
+    collected_at: Optional[str] = None
+    source_type: str = ""
+    license_note: str = ""
+    source_group_id: Optional[str] = None
+    content_sha256: str = ""
+    excerpt: str
+
+
+class ClaimRetrieval(BaseModel):
+    claim_id: str
+    query: str
+    evidence: list[RetrievedEvidence] = Field(default_factory=list)
+
+
+class RetrievalResult(BaseModel):
+    video_id: str
+    corpus_sha256: Optional[str] = None
+    n_documents: int
+    claims: list[ClaimRetrieval] = Field(default_factory=list)
+
+
+class EvidenceRelation(BaseModel):
+    claim_id: str
+    doc_id: str
+    label: Literal["support", "refute", "irrelevant", "unknown"]
+    confidence: float = Field(ge=0.0, le=1.0)
+    rationale: str = ""
+    source_group_id: str
+    duplicate_of: Optional[str] = None
+    counts_as_independent: bool = False
+    error: Optional[str] = None
+
+
+class ClaimRelations(BaseModel):
+    claim_id: str
+    relations: list[EvidenceRelation] = Field(default_factory=list)
+    independent_support_groups: list[str] = Field(default_factory=list)
+    independent_refute_groups: list[str] = Field(default_factory=list)
+
+
+class RelationResult(BaseModel):
+    video_id: str
+    model: str
+    claims: list[ClaimRelations] = Field(default_factory=list)
+
+
+class ClaimDecision(BaseModel):
+    claim_id: str
+    decision: Literal["supported", "refuted", "conflicted", "insufficient"]
+    support_score: float = Field(ge=0.0, le=1.0)
+    refute_score: float = Field(ge=0.0, le=1.0)
+    raw_truth_score: float = Field(ge=0.0, le=1.0)
+    supporting_groups: list[str] = Field(default_factory=list)
+    refuting_groups: list[str] = Field(default_factory=list)
+    rationale: str = ""
+
+
+class AdjudicationResult(BaseModel):
+    video_id: str
+    claims: list[ClaimDecision] = Field(default_factory=list)
+
+
+class CalibrationObservation(BaseModel):
+    claim_id: str
+    group_id: str
+    raw_score: float = Field(ge=0.0, le=1.0)
+    label: Literal[0, 1]
+    split: Literal["dev", "test"]
+    adjudicated: bool = False
+
+
+class CalibrationArtifact(BaseModel):
+    method: Literal["platt"] = "platt"
+    intercept: float
+    slope: float
+    positive_threshold: Optional[float] = None
+    negative_threshold: Optional[float] = None
+    target_risk: float
+    min_groups: int
+    n_observations: int
+    n_groups: int
+    n_fit_groups: int
+    n_policy_groups: int
+    dev_data_sha256: str
+    created_at: str
+
+
+class SelectiveClaimDecision(BaseModel):
+    claim_id: str
+    probability: float = Field(ge=0.0, le=1.0)
+    decision: Literal["positive", "negative", "abstain"]
+    reason: str = ""
+
+
+class AnnotatedSpan(BaseModel):
+    start: float = Field(ge=0.0)
+    end: float = Field(gt=0.0)
+    label: str = "manipulated_content"
+    notes: str = ""
+
+    @model_validator(mode="after")
+    def validate_interval(self):
+        if self.end <= self.start:
+            raise ValueError("annotation span end must be greater than start")
+        return self
+
+
+class EvaluationSample(BaseModel):
+    video_id: str
+    path: str
+    sha256: str
+    duration_s: float = Field(ge=0.0)
+    source_group_id: Optional[str] = None
+    dataset: str = ""
+    label: Optional[Literal["authentic", "manipulated"]] = None
+    manipulated_spans: list[AnnotatedSpan] = Field(default_factory=list)
+    annotation_status: Literal["unreviewed", "annotated", "adjudicated"] = "unreviewed"
+    annotation_source: str = ""
+    rights_status: Literal["unknown", "cleared", "restricted"] = "unknown"
+    original_source_url: str = ""
+    split: Optional[Literal["train", "dev", "test"]] = None
+    notes: str = ""
+
+    @model_validator(mode="after")
+    def validate_annotation(self):
+        for span in self.manipulated_spans:
+            if span.end > self.duration_s:
+                raise ValueError(f"span end {span.end} exceeds video duration {self.duration_s}")
+        if self.label == "authentic" and self.manipulated_spans:
+            raise ValueError("authentic samples cannot have manipulated spans")
+        if self.annotation_status != "unreviewed" and (self.label is None or not self.annotation_source):
+            raise ValueError("reviewed samples require a label and annotation_source")
+        if (self.annotation_status == "adjudicated" and self.label == "manipulated"
+                and not self.manipulated_spans):
+            raise ValueError("adjudicated manipulated samples require annotated spans")
+        return self

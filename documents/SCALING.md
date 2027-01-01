@@ -13,6 +13,8 @@ must be completed before more hardware is useful.
 | OCR | CPU RapidOCR |
 | Captions | qwen3-vl via Ollama |
 | Trigger | qwen3.5:4b via Ollama |
+| Relation classifier | optional qwen3.5:4b via Ollama, disabled by default |
+| Text retrieval | local SQLite FTS5 over `data/evidence/documents.jsonl` |
 | Embeddings | bge-m3 text and CLIP image models |
 | Execution | one process, stage-major across videos |
 | Storage | JSON plus binary artifacts in `data/cache` |
@@ -33,8 +35,8 @@ Apply these before purchasing hardware:
 5. **Keep the cache warm.** Parameter hashes make upstream recomputation unnecessary.
 6. **Cap trigger LLM calls.** The existing `llm_max_per_video` and candidate threshold are important
    controls.
-7. **Cache retrieval and evidence.** Every future search needs a stable key, raw result and collection
-   timestamp.
+7. **Keep retrieval local and auditable.** The current stage hashes its JSONL corpus and caches
+   result metadata. Add only permitted documents and curator-assigned source groups.
 
 ## 3. Hardware tiers
 
@@ -108,28 +110,27 @@ Hosted model IDs and weights can change, so exact reproduction is not guaranteed
 
 ## 6. Retrieval scaling
 
-Future retrieval should:
+The current local retrieval baseline:
 
-- use separate text and visual indexes;
-- record source URL, title, publisher, collection date and download permissions;
-- deduplicate repeated items;
-- preserve the raw search response and ranking;
-- cache search and fetch calls;
-- use retrieved evidence as candidates, never as truth;
-- enforce rate limits and robots/platform terms.
+- uses one SQLite FTS5 lexical index;
+- retains source URL, title, publisher, publication/collection date and license note;
+- groups exact normalized-content duplicates and supports curator-provided source groups;
+- caches results against the corpus content hash;
+- treats retrieved passages as candidates, never as truth.
 
-SQLite can support initial metadata and retrieval caching. Postgres plus object storage is preferable
-for a distributed or public deployment.
+Visual/source-video retrieval and external fetches are not implemented. Postgres plus object storage
+may be useful for a distributed corpus, but only after the local baseline has measured recall and
+the corpus rights are established.
 
 ## 7. Data scaling
 
 Needed additions are independent of model capacity:
 
-- authentic source and non-manipulated negatives;
-- segment/time-span annotations;
+- reviewed authentic source and non-manipulated negatives;
+- adjudicated segment/time-span annotations;
 - source-video index and retrieval ground truth;
 - segment-level trigger labels;
-- support/refute/irrelevant evidence labels;
+- human-validated support/refute/irrelevant evidence labels;
 - multilingual ASR/OCR test sets;
 - additional manipulation types and platforms.
 
@@ -144,7 +145,7 @@ Active learning should prioritize uncertain trigger segments and high-value sour
 | Local paths | Configured storage roots and containers |
 | Manual runs | Experiment tracking and pinned environments |
 | Ollama | Optional vLLM/SGLang behind the backend interface |
-| No CI | Unit tests plus pipeline smoke tests |
+| GitHub Actions CI | Unit tests plus pipeline smoke tests |
 
 Use resumable jobs: one video or stage can fail without discarding the batch.
 
@@ -183,16 +184,17 @@ which is not yet proven.
 - Duplicate/circular sources.
 - LLM judge bias.
 - AI-generated manipulations that frontier systems also find difficult.
-- A locally operating trigger if no retrieval and adjudication stages exist.
+- Reliable video authentication without a permitted evidence corpus and reviewed labels.
 
 Scaling should follow measurements: stage time, memory, calls per video, trigger review quality,
 retrieval recall and final selective accuracy.
 
 ## 11. Suggested roadmap
 
-1. **Phase A:** segmentation sweep, pre-trigger captions, trigger review labels.
-2. **Phase B:** text retrieval, visual/source retrieval, retrieval cache and result schemas.
-3. **Phase C:** evidence classification and provenance-aware adjudication.
-4. **Phase D:** development-set calibration, abstention and explanation.
-5. **Phase E:** hosted or larger-model comparison with a frozen protocol.
-6. **Phase F:** job queue, database/object storage and multi-GPU runs.
+1. **Phase A:** annotate the existing grouped manifest and obtain approved authentic negatives.
+2. **Phase B:** populate a permitted local corpus and measure lexical retrieval recall.
+3. **Phase C:** validate claim extraction and evidence relations with blinded human labels.
+4. **Phase D:** add visual/source retrieval and a cited human-review interface.
+5. **Phase E:** fit calibration and select thresholds on disjoint adjudicated development groups,
+   then evaluate once on test.
+6. **Phase F:** compare larger models and distributed storage only after quality and cost baselines.

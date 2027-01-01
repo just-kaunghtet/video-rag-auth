@@ -3,8 +3,9 @@
 Local, low-VRAM research code for authenticating claims in short-form videos with
 retrieval-augmented reasoning. The implemented pipeline extracts a probe, proxy, shots, speech,
 on-screen text, temporal segments, keyframes, frame observations, multimodal segment records,
-embeddings and evidence-trigger scores. Stages 5–16 (claim generation, retrieval, adjudication,
-abstention and final evaluation) are not implemented yet.
+embeddings and evidence-trigger scores. The downstream claim, local retrieval, relation and
+claim-level adjudication stages are implemented as research baselines. Calibrated final decisions
+remain unavailable until reviewed development labels and licensed evidence are supplied.
 
 The project targets a single laptop GPU such as an RTX 4050 (6 GB VRAM) with 16 GB RAM. It uses
 FFmpeg, faster-whisper, PySceneDetect and RapidOCR locally, and Ollama for optional caption and
@@ -20,14 +21,14 @@ trigger language-model calls.
 | 2 | Shot detection, ASR, OCR and hybrid segmentation | Implemented and exercised |
 | 3 | Keyframes, frame captions, segment records and embeddings | Implemented; run on cached benchmark data |
 | 4 | Per-segment evidence-trigger cues and optional LLM judgment | Implemented; 18 videos run, not accuracy-evaluated |
-| 5 | Atomic verifiable claim generation | Planned |
-| 6 | Text and visual retrieval | Planned |
-| 7 | Support/refute/irrelevant evidence classification | Planned |
-| 8 | Provenance-aware adjudication | Planned |
-| 9 | Sufficiency and conflict assessment | Planned |
-| 10 | Calibration and abstention | Planned |
-| 11 | Cited explanation generation | Planned |
-| 12 | End-to-end judgment integration | Planned |
+| 5 | Source-grounded claim candidates | Implemented heuristic; atomicity requires review |
+| 6 | Local text evidence retrieval | Implemented SQLite FTS5 baseline; corpus is empty by default |
+| 7 | Support/refute/irrelevant classification | Implemented optional Ollama stage; disabled by default |
+| 8 | Provenance-aware claim adjudication | Implemented conservative claim-level aggregation |
+| 9 | Sufficiency and conflict assessment | Implemented as supported/refuted/conflicted/insufficient states |
+| 10 | Calibration and abstention | Implemented with disjoint dev groups; no fitted artifact without labels |
+| 11 | Cited explanation generation | Source and decision inspection commands available; narrative generation planned |
+| 12 | Cached stage integration | Implemented through claim adjudication |
 | 13–16 | Baselines, metrics, ablations and error analysis | Planned |
 
 ## Pipeline
@@ -44,9 +45,11 @@ flowchart LR
     G --> H[Per-segment records]
     H --> I[Text + image embeddings]
     I --> J[Evidence trigger]
-    J --> K[Planned: claims and retrieval]
-    K --> L[Planned: evidence classification]
-    L --> M[Planned: adjudication and abstention]
+    J --> K[Claim candidates]
+    K --> L[Local text retrieval]
+    L --> M[Evidence relations]
+    M --> N[Claim adjudication and conflict]
+    N --> O[Dev-only calibration and abstention]
 ```
 
 ### Implemented stages
@@ -65,12 +68,22 @@ flowchart LR
 - **embeddings:** bge-m3 text vectors and CLIP image vectors.
 - **trigger:** cheap claim/on-screen/structural cues plus an optional Ollama text judgment. Results
   are ranked and capped without issuing a video-level verdict.
+- **claims:** separate speech and OCR candidates with modality and time provenance. Candidate
+  atomicity and self-containment remain unverified and carry review flags.
+- **retrieval:** SQLite FTS5 search over a curator-provided JSONL evidence corpus. Search rank is
+  lexical relevance, not truth or support.
+- **relations:** optional local Ollama classification into support, refute, irrelevant or unknown.
+- **adjudication:** aggregates only high-confidence relations from curator-grouped independent
+  sources and preserves conflicts. It does not authenticate the whole video.
+- **evaluation:** group-level train/dev/test manifest, reviewed annotation schema, Platt calibration
+  and risk-limited selective decisions. No calibration artifact is fitted from the unreviewed cache.
 
 ### Cache and scheduling
 
 Stages run one at a time over all videos. Results are stored as JSON envelopes in
 `data/cache/<video_id>/`; binary artifacts are stored beside them. Every record includes a SHA-1
-parameter/upstream hash. Changing configuration invalidates that stage and its downstream stages.
+parameter/upstream hash. Stage hashes include each source video's SHA-256. Retrieval hashes also
+include the local corpus SHA-256. Changing inputs or configuration invalidates dependent stages.
 
 An interrupted run resumes from missing or stale records. One bad video is logged in
 `data/cache/_errors.jsonl` and does not stop the batch; three identical consecutive failures abort
@@ -128,6 +141,9 @@ python scripts/trigger_summary.py
 | `vidauth report` | Modality coverage summary |
 | `vidauth check-model` | Test the configured Ollama model's JSON behavior |
 | `vidauth triggers --id <video_id> --top N` | Inspect the highest-ranked trigger segments |
+| `vidauth evidence --id <video_id> --top N` | Inspect local retrieved documents and provenance |
+| `vidauth relations --id <video_id>` | Inspect evidence relation labels and duplicate groups |
+| `vidauth adjudication --id <video_id>` | Inspect claim-level sufficiency and conflict states |
 
 ## Configuration
 
@@ -144,6 +160,10 @@ python scripts/trigger_summary.py
 | `captions` | Ollama VLM, context, retries and timeout |
 | `embeddings` | Text/image model IDs and batch size |
 | `trigger` | LLM mode, cue weights, threshold, caps and provenance reserve |
+| `claims` | Minimum candidate text lengths |
+| `retrieval` | Local JSONL corpus, top-k and query length limit |
+| `relation` | Disabled or Ollama model, generation limits and per-video budget |
+| `adjudication` | Relation confidence and independent-source sufficiency thresholds |
 | `runtime` | Ollama URL and model unloading behavior |
 
 ## Outputs
@@ -161,6 +181,10 @@ python scripts/trigger_summary.py
 | `records.json` | Typed per-segment multimodal records |
 | `embeddings.json`, `embeddings.npz` | Segment text vectors and keyframe image vectors |
 | `trigger.json` | Per-segment cues, rank, optional LLM judgment and trigger decision |
+| `claims.json` | Claim candidates with speech/OCR source and time provenance |
+| `retrieval.json` | Local evidence matches with corpus hash and source metadata |
+| `relations.json` | Support/refute/irrelevant/unknown labels and source grouping |
+| `adjudication.json` | Claim-level support, refutation, conflict or insufficiency |
 
 ## Review scripts
 
@@ -168,15 +192,24 @@ python scripts/trigger_summary.py
 - `scripts/make_review_sheet.py` creates a blinded trigger-labeling sheet.
 - `scripts/eval_review_sheet.py` summarizes labels and reports indicative trigger precision/recall.
 - `scripts/trigger_summary.py` summarizes cue activity, trigger counts and LLM failures.
+- `scripts/prepare_evaluation_manifest.py` records video hashes and creates grouped train/dev/test splits.
+- `scripts/calibrate_selective.py` fits a dev-only calibrator from disjoint, adjudicated group sets.
 
 ## Repository state
 
-The cache currently contains 18 benchmark videos. All 18 have probe, media, shots, ASR, OCR,
-segments, keyframes, captions, records, embeddings and trigger records. The cache summary reports
+The existing cache contains 18 benchmark videos with probe, media, shots, ASR, OCR, segments,
+keyframes, captions, records, embeddings and trigger records. The cache summary reports
 1,222 segments, 3,477 caption items and 56 caption failures. ASR covers 18/18 videos, OCR 18/18,
 with 3 no-speech flags and 1 low-confidence flag.
 
 These numbers describe current data coverage and execution behavior, not detection accuracy.
+The cache records predate source-aware hashes and are treated as stale until recomputed.
+
+`data/evaluation/manifest.jsonl` records the local video hashes and deterministic grouped splits.
+The current split is 11 train, 4 dev and 3 test. All 18 entries are unreviewed. There are no
+authentic-negative labels or manipulated-span annotations. Calibration requires at least 10
+independent groups in each of its disjoint development subsets, so the current dev split is too small.
+`data/evidence/documents.jsonl` is not populated, so local retrieval currently returns no evidence.
 
 ## Testing
 
@@ -188,9 +221,10 @@ $env:PYTHONPATH="src"
 python -m pytest -q
 ```
 
-Tests combine synthetic media with fake/stand-in models and include cache, ASR, OCR, segmentation,
-records, embeddings and trigger checks. Real-model quality must be checked manually against the
-cached benchmark results.
+Tests combine synthetic media with fake/stand-in models and cover cache invalidation, dependency
+checks, ASR, OCR, segmentation, records, embeddings, trigger cues, claims, retrieval, relation
+classification, source grouping, adjudication, calibration and abstention. Run with
+`python -m pytest -p no:cacheprovider -q`. Real-model quality and dataset accuracy remain unmeasured.
 
 ## Dataset and responsibility
 
@@ -198,8 +232,10 @@ The current benchmark is EVID-Bench (222 manipulated videos; 18 locally cached i
 Authentic negatives and segment/time-span labels are absent. The dataset and source videos have
 separate licensing and redistribution considerations.
 
-This is research code. A trigger score is not a verdict, and retrieved evidence may be wrong or
-circular. Automated judgments must not be used for moderation or accusation without human review.
+This is research code. Trigger scores and claim-level relation decisions are not video-level
+authentication. Retrieval can be incomplete, circular or wrong. The local relation classifier is
+disabled by default, and calibration requires adjudicated development observations. Automated
+judgments must not be used for moderation or accusation without human review.
 
 For architecture, implementation detail and scaling guidance, see [documents/DESIGN.md](documents/DESIGN.md),
 [documents/PROGRESS_REPORT.md](documents/PROGRESS_REPORT.md) and [documents/SCALING.md](documents/SCALING.md).

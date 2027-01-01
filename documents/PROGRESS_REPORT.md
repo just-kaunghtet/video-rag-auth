@@ -2,20 +2,26 @@
 
 **Project:** `vidauth` — local, retrieval-augmented video claim authentication  
 **Repository:** `just-kaunghtet/video-rag-auth`  
-**Report date:** 1 December 2026
+**Report date:** 2 January 2027
 
 ## 1. Executive summary
 
-The project now implements Steps 1–4 of a planned sixteen-step pipeline:
+The project has working baselines through claim-level adjudication:
 
 1. Video I/O and caching.
 2. Shots, ASR, OCR and temporal segmentation.
 3. Keyframes, captions, typed records and embeddings.
 4. Segment-level evidence triggering.
+5. Source-grounded claim candidates with modality and time provenance.
+6. Local SQLite FTS5 evidence retrieval with corpus hashing.
+7. Optional Ollama support/refute/irrelevant/unknown classification.
+8. Curator-grouped duplicate suppression and claim-level evidence aggregation.
+9. Grouped evaluation manifests and dev-only calibration/abstention tooling.
 
-All 18 locally cached benchmark videos have records through the trigger stage. The remaining work
-is claim generation, retrieval, evidence classification, adjudication, calibration, abstention,
-explanation and evaluation.
+The default evidence corpus is empty. Relation classification is disabled by default. The 18-video
+evaluation manifest has no reviewed labels, authentic negatives or manipulated spans. Consequently,
+no source-backed claims, calibrated decisions or accuracy results have been produced. Existing cached
+records predate source-fingerprint hashing and are stale under the current cache contract.
 
 No accuracy or baseline results exist yet. The measurements in this report are cache coverage and
 pipeline behavior only.
@@ -34,15 +40,20 @@ pipeline behavior only.
 | Segment records | Implemented |
 | Embeddings | Implemented |
 | Evidence trigger | Implemented, not evaluated |
-| Claims/retrieval/adjudication | Planned |
-| Calibration/abstention | Planned |
+| Claims | Implemented as unverified candidates |
+| Local retrieval | Implemented; corpus not populated |
+| Relations | Implemented; optional local model, disabled by default |
+| Claim adjudication | Implemented with conservative source grouping |
+| Calibration/abstention | Implemented; no fitted artifact without reviewed dev data |
+| Narrative explanations | Planned |
 | Metrics/baselines/ablations | Planned |
 
-The package exposes `vidauth run`, `status`, `report`, `check-model` and `triggers` commands.
+The package exposes `vidauth run`, `status`, `report`, `check-model`, `triggers`, `evidence`,
+`relations` and `adjudication` commands.
 
 ## 3. Cache measurements
 
-The local cache contains 18 videos:
+The legacy local cache snapshot contains 18 videos:
 
 | Measurement | Value |
 |---|---|
@@ -64,8 +75,8 @@ The local cache contains 18 videos:
 | ASR no-speech flags | 3 videos |
 | ASR low-confidence flags | 1 video |
 
-These totals were calculated from the cache in this checkout. The cache may be stale if code,
-configuration or upstream records have changed since it was generated.
+These totals describe the pre-source-fingerprint cache snapshot. Current status treats these records
+as stale until rerun under the new source-aware hashes.
 
 ## 4. Trigger measurements
 
@@ -90,6 +101,8 @@ that development set.
 ## 5. Engineering progress
 
 - Parameter-hash cache invalidation and atomic JSON writes.
+- Source-video SHA-256 and evidence-corpus hashes in downstream cache invalidation.
+- Missing and stale stage prerequisites rejected before execution.
 - Stage-major scheduling for predictable GPU memory.
 - Per-video failure isolation and a repeated-failure guard.
 - Typed Pydantic records across stage boundaries.
@@ -97,18 +110,14 @@ that development set.
 - Synthetic Ollama server tests for JSON and endpoint behavior.
 - Segmentation sweep and trigger review/evaluation scripts.
 - Status and coverage reports for long batch runs.
+- Deterministic group-level train/dev/test manifest generation and annotation validation.
+- Dev-only Platt calibration with disjoint fit/policy groups and group-level empirical risk thresholds.
 
-## 6. Testing status
+## 6. Engineering verification
 
-The test suite was run with `PYTHONPATH=src`. It reached 51 passing tests and 1 skipped test.
-One trigger test currently fails:
-
-```text
-test_onscreen_cue_prefers_place_date_and_numbers
-```
-
-The implementation returns 0.5 for `London, United Kingdom`, while the test expects 0.9. This is a
-current cue-behavior mismatch and is not a report of model accuracy.
+The repository virtual environment was rebuilt with Python 3.12. CI is configured to install FFmpeg
+and run pytest. The latest local suite result is 78 passed and 1 skipped. Tests use synthetic media
+and stand-in models. They validate code behavior but do not measure real model quality.
 
 ## 7. Main findings
 
@@ -119,8 +128,8 @@ current cue-behavior mismatch and is not a report of model accuracy.
    only suspicious segments or use a coarser segmentation grid for future full-benchmark runs.
 4. **LLM trigger calls are capped.** The default configuration judged 417 segments but remains bounded
    by heuristic candidates and `llm_max_per_video`.
-5. **The trigger is a ranking gate, not a verdict.** It records evidence cues and trigger decisions but
-   does not compare sources or adjudicate a claim.
+5. **The downstream stages are baselines.** Retrieval is lexical, relation classification is an
+   optional local-model judgment, and adjudication is claim-level. None emits a video verdict.
 
 ## 8. Dataset limitations
 
@@ -136,33 +145,30 @@ current cue-behavior mismatch and is not a report of model accuracy.
 
 ### Phase A: Evaluation design
 
-1. Create a held-out development/test split.
-2. Annotate manipulated spans on a development subset.
-3. Build an authentic-negative set from approved source videos.
-4. Label a trigger review set and tune only on development data.
+1. Annotate the existing manifest and add approved authentic negatives.
+2. Set source groups for syndicated or derived clips before freezing splits.
+3. Label claim outcomes and evidence relations on development data.
+4. Keep test labels sealed until the protocol is frozen.
 
-### Phase B: Retrieval and evidence
+### Phase B: Evidence quality
 
-1. Define atomic claim and evidence schemas.
-2. Implement text retrieval with source metadata and cache.
-3. Implement visual/source-video retrieval.
-4. Classify evidence as support, refute or irrelevant.
-5. Implement provenance, independence and duplicate-source handling.
+1. Populate the local corpus with permitted evidence and origin groups.
+2. Validate candidate atomicity and relation labels with blinded human review.
+3. Measure lexical retrieval recall against reviewed evidence matches.
 
-### Phase C: Adjudication
+### Phase C: System completeness
 
-1. Combine evidence and provenance.
-2. Measure sufficiency and cross-evidence conflict.
-3. Calibrate and select abstention thresholds on development data.
-4. Generate explanations with segment and source citations.
+1. Add visual and source-video retrieval.
+2. Generate cited narrative explanations with segment and source intervals.
+3. Add a human review interface for uncertain or conflicting claims.
 
 ### Phase D: Evaluation
 
-1. Run video-only and whole-video retrieval baselines.
-2. Run segment-level retrieval on the same backbone and budget.
-3. Report classification, retrieval, localization, calibration and efficiency.
-4. Run trigger, segment-length, provenance and abstention ablations.
-5. Perform human error analysis and document failure modes.
+1. Fit the probability map and select abstention thresholds on disjoint development groups.
+2. Freeze the protocol before evaluating on held-out test groups.
+3. Run video-only, whole-video and segment-level retrieval baselines.
+4. Report retrieval, relation, localization, selective risk and efficiency metrics.
+5. Run trigger, segment-length and provenance ablations with human error analysis.
 
 ## 10. Risks
 
@@ -186,6 +192,6 @@ current cue-behavior mismatch and is not a report of model accuracy.
 
 ## 12. Responsible use
 
-No final verdict, calibration or abstention behavior exists yet. Trigger output must not be presented
-as authentication. Retrieved evidence or a future verdict may be wrong and must receive human review
-before real-world use.
+No calibrated final verdict exists. Trigger output and claim-level adjudication must not be presented
+as video authentication. Retrieved evidence and local-model classifications can be wrong and require
+human review before real-world use.

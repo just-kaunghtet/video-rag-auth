@@ -1,6 +1,4 @@
-"""Pipeline stages. Each stage reads upstream records from the cache and
-returns a pydantic record. Stage hashes include upstream hashes, so changing
-e.g. media.proxy_height invalidates everything downstream automatically."""
+"""Pipeline stages with source- and dependency-aware cache hashes."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,24 +8,27 @@ from typing import Any
 from pydantic import BaseModel
 
 from .asr.transcribe import WhisperASR, empty_result, speech_boundaries
-from .cache import Cache, params_hash
+from .cache import Cache, params_hash, source_fingerprint
 from .captions.caption import PROMPT_VERSION, caption_keyframes
 from .captions.ollama_client import OllamaClient
 from .config import Config
 from .embeddings import backends as emb_backends
-from .embeddings.embed import embed_video
+from .embeddings.embed import embed_video, load_embeddings
 from .io.normalize import extract_audio, make_proxy
 from .io.probe import probe_video
 from .keyframes.select import select_keyframes
 from .ocr.engine import OcrEngine
 from .ocr.extract import run_ocr
 from .records.assemble import assemble_video_record
-from .schemas import (AsrResult, CaptionResult, KeyframeResult, MediaResult, OcrResult,
-                      SegmentResult, ShotResult, VideoMeta, VideoRecord)
+from .schemas import (AdjudicationResult, AsrResult, CaptionResult, ClaimResult, EmbeddingsResult,
+                      KeyframeResult, MediaResult, OcrResult, RelationResult, RetrievalResult,
+                      SegmentResult, ShotResult, TriggerResult, VideoMeta, VideoRecord)
 from .segmentation.segmenter import build_segments
 from .shots.detect import detect_shots
-from .embeddings.embed import embed_video, load_embeddings
-from .schemas import EmbeddingsResult, TriggerResult   # add to the existing schemas import
+from .claims.extract import extract_claims
+from .retrieval.search import LocalEvidenceIndex, load_corpus, run_retrieval
+from .retrieval.adjudicate import adjudicate_claim_relations
+from .retrieval.relations import PROMPT_VERSION as RELATION_PROMPT_VERSION, classify_relations
 from .trigger.decide import run_trigger
 from .trigger.llm import PROMPT_VERSION as TRIGGER_PROMPT_VERSION
 
@@ -247,14 +248,93 @@ class TriggerStage(Stage):
         emb = load_embeddings(emb_info.file)
         return run_trigger(record, emb, ctx.client, cfg.trigger)
 
+
+class ClaimsStage(Stage):
+    name = "claims"
+    deps = ("records", "trigger")
+
+    def own_params(self, cfg):
+        return {**cfg.claims.model_dump(), "version": 2}
+
+    def run(self, ctx, video_id, path, cache, cfg):
+        record = cache.require(video_id, "records", VideoRecord)
+        triggers = cache.require(video_id, "trigger", TriggerResult)
+        return extract_claims(record, triggers, cfg.claims.min_chars, cfg.claims.min_ocr_chars)
+
+
+class RetrievalStage(Stage):
+    name = "retrieval"
+    deps = ("claims",)
+
+    def own_params(self, cfg):
+        corpus = Path(cfg.retrieval.corpus_path)
+        corpus_hash = source_fingerprint(corpus) if corpus.is_file() else None
+        return {**cfg.retrieval.model_dump(), "corpus_sha256": corpus_hash, "version": 1}
+
+    def setup(self, cfg):
+        documents = load_corpus(cfg.retrieval.corpus_path)
+        return LocalEvidenceIndex(documents)
+
+    def teardown(self, ctx):
+        if ctx is not None:
+            ctx.close()
+
+    def run(self, ctx, video_id, path, cache, cfg):
+        claims = cache.require(video_id, "claims", ClaimResult)
+        corpus = Path(cfg.retrieval.corpus_path)
+        corpus_hash = source_fingerprint(corpus) if corpus.is_file() else None
+        return run_retrieval(video_id, claims, ctx, cfg.retrieval, corpus_hash)
+
+
+class RelationsStage(Stage):
+    name = "relations"
+    deps = ("retrieval",)
+
+    def own_params(self, cfg):
+        return {**cfg.relation.model_dump(), "prompt": RELATION_PROMPT_VERSION}
+
+    def setup(self, cfg):
+        if cfg.relation.mode == "none":
+            return SimpleNamespace(client=None, model=cfg.relation.model)
+        client = OllamaClient(cfg.runtime.ollama_url, cfg.relation.timeout_s)
+        client.health()
+        client.ensure_model(cfg.relation.model)
+        return SimpleNamespace(client=client, model=cfg.relation.model)
+
+    def teardown(self, ctx):
+        if ctx is not None and ctx.client is not None:
+            ctx.client.unload(ctx.model)
+
+    def run(self, ctx, video_id, path, cache, cfg):
+        retrieval = cache.require(video_id, "retrieval", RetrievalResult)
+        return classify_relations(retrieval, cfg.relation, ctx.client)
+
+
+class AdjudicationStage(Stage):
+    name = "adjudication"
+    deps = ("relations",)
+
+    def own_params(self, cfg):
+        return {**cfg.adjudication.model_dump(), "version": 1}
+
+    def run(self, ctx, video_id, path, cache, cfg):
+        relations = cache.require(video_id, "relations", RelationResult)
+        return adjudicate_claim_relations(relations, cfg.adjudication)
+
 STAGES: dict[str, Stage] = {s.name: s for s in (
     ProbeStage(), MediaStage(), ShotsStage(), AsrStage(), OcrStage(), SegmentsStage(),
-    KeyframesStage(), CaptionsStage(), RecordsStage(), EmbeddingsStage(), TriggerStage())}
+    KeyframesStage(), CaptionsStage(), RecordsStage(), EmbeddingsStage(), TriggerStage(), ClaimsStage(),
+    RetrievalStage(), RelationsStage(), AdjudicationStage())}
 STAGE_ORDER = ["probe", "media", "shots", "asr", "ocr", "segments", "keyframes",
-               "captions", "records", "embeddings", "trigger"]
+               "captions", "records", "embeddings", "trigger", "claims", "retrieval", "relations",
+               "adjudication"]
 
 
-def stage_hash(name: str, cfg: Config) -> str:
+def stage_hash(name: str, cfg: Config, source_hash: str | None = None) -> str:
     stage = STAGES[name]
-    return params_hash({"stage": name, "params": stage.own_params(cfg),
-                        "deps": [stage_hash(d, cfg) for d in stage.deps]})
+    return params_hash({
+        "stage": name,
+        "params": stage.own_params(cfg),
+        "source": source_hash if name == "probe" else None,
+        "deps": [stage_hash(d, cfg, source_hash) for d in stage.deps],
+    })

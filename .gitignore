@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 .venv/
+.tmp/
 *.egg-info/
 data/raw/videos/*
 data/cache/*

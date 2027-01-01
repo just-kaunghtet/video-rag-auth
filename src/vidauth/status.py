@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 
-from .cache import Cache
+from .cache import Cache, source_fingerprint
 from .config import Config
 from .schemas import CaptionResult, SegmentResult, ShotResult, VideoMeta
 from .stages import STAGE_ORDER, stage_hash
@@ -13,13 +13,19 @@ SYMBOL = {"ok": "ok", "stale": "STALE", "missing": "-"}
 
 
 def build_status(cache: Cache, cfg: Config) -> dict:
-    hashes = {s: stage_hash(s, cfg) for s in STAGE_ORDER}
     rows = []
     for vid in cache.video_ids():
+        meta = cache.get(vid, "probe", VideoMeta)
+        source_hash = None
+        if meta:
+            try:
+                source_hash = source_fingerprint(meta.path)
+            except (FileNotFoundError, OSError):
+                source_hash = None
+        hashes = {s: stage_hash(s, cfg, source_hash) for s in STAGE_ORDER}
         row: dict = {"video_id": vid}
         for s in STAGE_ORDER:
             row[s] = "ok" if cache.has(vid, s, hashes[s]) else ("stale" if cache.has(vid, s) else "missing")
-        meta = cache.get(vid, "probe", VideoMeta)
         shots = cache.get(vid, "shots", ShotResult)
         segs = cache.get(vid, "segments", SegmentResult)
         caps = cache.get(vid, "captions", CaptionResult)

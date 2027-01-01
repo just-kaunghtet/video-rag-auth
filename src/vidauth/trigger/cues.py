@@ -71,10 +71,13 @@ def onscreen_cue(overlay_texts: list[str]) -> float:
         t = t.strip()
         if len(t) < 3:
             continue
+        if t.casefold() in {"subscribe", "follow", "like", "share"}:
+            best = max(best, 0.4)
+            continue
         if _DATE.search(t):
             best = max(best, 0.9)
         elif _looks_like_context(t):
-            best = max(best, 0.5)
+            best = max(best, 0.9)
         elif _NUMBER.search(t):
             best = max(best, 0.3)
         else:

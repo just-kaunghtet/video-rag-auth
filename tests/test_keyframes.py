@@ -1,7 +1,7 @@
 import numpy as np
 
 from conftest import needs_ffmpeg
-from vidauth.cache import Cache
+from vidauth.cache import Cache, source_fingerprint
 from vidauth.config import Config
 from vidauth.keyframes.select import select_diverse
 from vidauth.scheduler import run_pipeline
@@ -36,7 +36,7 @@ def test_keyframes_stage_on_synthetic_video(synthetic_video, tmp_path):
     # ASR needs Whisper weights, so store an empty ASR record (as a silent video would have)
     from vidauth.stages import stage_hash
     cache.put("synthetic", "asr", AsrResult(video_id="synthetic", model="fake", flags=AsrFlags(no_speech=True)),
-              stage_hash("asr", cfg))
+              stage_hash("asr", cfg, source_fingerprint(synthetic_video)))
     s = run_pipeline(videos, cfg, ["segments", "keyframes"])
     assert all(v["failed"] == 0 for v in s.values()), s
 

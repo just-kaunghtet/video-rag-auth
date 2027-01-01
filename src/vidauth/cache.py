@@ -23,6 +23,15 @@ def params_hash(d: dict) -> str:
     return hashlib.sha1(blob).hexdigest()[:12]
 
 
+def source_fingerprint(path: str | Path) -> str:
+    """Return a stable fingerprint for the source file contents."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 class Cache:
     def __init__(self, root: str | Path):
         self.root = Path(root)

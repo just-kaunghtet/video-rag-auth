@@ -8,7 +8,7 @@ from typing import Optional
 
 from tqdm import tqdm
 
-from .cache import Cache
+from .cache import Cache, source_fingerprint
 from .config import Config
 from .stages import STAGE_ORDER, STAGES, stage_hash
 from .utils import free_gpu, unload_ollama
@@ -22,16 +22,31 @@ def run_pipeline(videos: dict[str, Path], cfg: Config, stages: Optional[list[str
                  force: bool = False) -> dict[str, dict[str, int]]:
     """Returns {stage: {"done": n, "skipped": n, "failed": n}}."""
     cache = Cache(cfg.paths.cache_root)
+    unknown = set(stages or ()) - set(STAGE_ORDER)
+    if unknown:
+        raise ValueError(f"Unknown pipeline stages: {', '.join(sorted(unknown))}")
     names = [s for s in STAGE_ORDER if s in (stages or STAGE_ORDER)]
     summary: dict[str, dict[str, int]] = {}
+    source_hashes = {vid: source_fingerprint(path) for vid, path in videos.items()}
 
     for name in names:
         stage = STAGES[name]
-        h = stage_hash(name, cfg)
-        todo = [v for v in videos if force or not cache.has(v, name, h)]
-        summary[name] = {"done": 0, "skipped": len(videos) - len(todo), "failed": 0}
+        hashes = {vid: stage_hash(name, cfg, source_hashes[vid]) for vid in videos}
+        blocked: set[str] = set()
+        for vid in videos:
+            stale = [dep for dep in stage.deps
+                     if not cache.has(vid, dep, stage_hash(dep, cfg, source_hashes[vid]))]
+            if stale:
+                message = f"Missing or stale prerequisites for '{name}': {', '.join(stale)}"
+                logger.error("[%s] %s: %s", name, vid, message)
+                cache.log_error(vid, name, message)
+                blocked.add(vid)
+        todo = [v for v in videos if v not in blocked and (force or not cache.has(v, name, hashes[v]))]
+        summary[name] = {"done": 0, "skipped": len(videos) - len(todo) - len(blocked),
+                         "failed": len(blocked)}
         if not todo:
-            logger.info("[%s] nothing to do (%d cached)", name, len(videos))
+            logger.info("[%s] nothing to do (%d cached, %d blocked by prerequisites)",
+                        name, summary[name]["skipped"], summary[name]["failed"])
             continue
 
         if stage.gpu and cfg.runtime.unload_ollama_before_gpu_stages:
@@ -44,7 +59,7 @@ def run_pipeline(videos: dict[str, Path], cfg: Config, stages: Optional[list[str
             for vid in tqdm(todo, desc=name, unit="video"):
                 try:
                     result = stage.run(ctx, vid, videos[vid], cache, cfg)
-                    cache.put(vid, name, result, h)
+                    cache.put(vid, name, result, hashes[vid])
                     summary[name]["done"] += 1
                     last_msg, repeats = None, 0
                 except Exception as e:  # keep going; one bad video must not stop the batch

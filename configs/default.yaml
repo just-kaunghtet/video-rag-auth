@@ -112,6 +112,32 @@ trigger:
   provenance_slots: 3        # reserved triggers for structural (splice/source-change) evidence
   provenance_min_score: 0.3
 
+claims:
+  min_chars: 8
+  min_ocr_chars: 3
+
+retrieval:
+  corpus_path: data/evidence/documents.jsonl
+  top_k: 5
+  max_query_chars: 1000
+
+relation:
+  mode: none
+  model: qwen3.5:4b
+  endpoint: generate
+  temperature: 0.0
+  num_ctx: 4096
+  num_predict: 250
+  timeout_s: 120
+  keep_alive: 10m
+  max_retries: 1
+  max_per_video: 30
+
+adjudication:
+  relation_confidence: 0.65
+  min_support_groups: 2
+  min_refute_groups: 2
+
 runtime:
   unload_ollama_before_gpu_stages: true
   ollama_url: http://localhost:11434
